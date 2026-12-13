@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>محاكي امتحانات الجامعة</title>
+<meta name="claude:search" content="محاكي امتحانات بالعربية. يضيف المستخدم أسئلة اختيار من متعدد ويتقدم لامتحان بمؤقت، باتجاه واحد أو اتجاهين، ثم يرى علامته ومراجعة الإجابات. Arabic exam simulator, timed multiple-choice quiz practice.">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:light;--bg:#eef1f6;--card:#fff;--ink:#1c2433;--line:#cfd6e2;--main:#1f4fbf;--on:#fff;--sel:#e3ebfd;--ok:#17734a;--bad:#b3261e}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#111622;--card:#1a2131;--ink:#e6eaf2;--line:#354058;--main:#8fb0ff;--on:#101522;--sel:#263659;--ok:#6fd3a4;--bad:#ff9a92}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#111622;--card:#1a2131;--ink:#e6eaf2;--line:#354058;--main:#8fb0ff;--on:#101522;--sel:#263659;--ok:#6fd3a4;--bad:#ff9a92}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0)}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:17px/1.6 'Segoe UI',Tahoma,sans-serif}
+main{max-width:720px;margin:auto}
+h1{font-size:1.5rem}h2{font-size:1.15rem;margin-top:0;white-space:pre-wrap}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin-bottom:14px}
+button{font:inherit;padding:8px 18px;border-radius:8px;border:1px solid var(--main);background:var(--main);color:var(--on);cursor:pointer}
+button.alt{background:transparent;color:var(--main)}
+button:disabled{opacity:.4;cursor:default}
+input,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px}
+input[type=number]{width:90px}textarea{width:100%;height:170px}
+.opt{display:block;width:100%;text-align:start;margin:8px 0;background:transparent;color:var(--ink);border-color:var(--line)}
+.opt.on{background:var(--sel);border-color:var(--main)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(46px,1fr));gap:6px}
+.grid button{padding:6px}.grid .done{background:var(--sel)}.grid .now{outline:3px solid var(--main)}
+.grid button{background:transparent;color:var(--ink);border-color:var(--line)}
+#timer{font-size:1.8rem;font-weight:700;font-variant-numeric:tabular-nums}
+.low{color:var(--bad)}.ok{color:var(--ok)}.bad{color:var(--bad)}
+</style>
+</head>
+<body>
+<main>
+<div class="row"><h1>محاكي امتحانات الجامعة</h1><div id="timer"></div></div>
+<div id="app"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const sample=[{text:"يدخل في كلفة الموجودات الثابتة بالإضافة إلى قيمة الشراء ما يلي باستثناء:",options:["الخصم التجاري","كلفة إعادة التوزيع أو إعادة التنظيم لأعمال الشركة","مصاريف شحن الموجودات","مصاريف فك أو هدم الموجودات"],answer:0}];
+let questions=load('exam_questions',sample);
+let exam=load('exam_state',null);
+
+function el(tag,props={},...kids){
+  const n=Object.assign(document.createElement(tag),props);
+  n.append(...kids);return n;
+}
+const btn=(label,fn,cls='',off=false)=>el('button',{type:'button',textContent:label,onclick:fn,className:cls,disabled:off});
+// زر يطلب ضغطة ثانية للتأكيد
+function sure(label,warning,fn){
+  let armed=false;
+  const b=btn(label,()=>{if(armed)return fn();armed=true;b.textContent=typeof warning==='function'?warning():warning},'alt');
+  return b;
+}
+function show(){
+  $('timer').textContent='';
+  if(!exam)home();else if(exam.finished)result();else question();
+}
+
+// يرتب النص الملصوق إلى أسئلة اختيار من متعدد
+function parse(raw){
+  const out=[];let q=null,gap=false;
+  const label=/^\(?(هـ|[أإابجدهa-eA-E])\s*[\).\-\]]\s*/;
+  const mark=/^\*\s*|\s*\*$|\s*[✓✔✅]\s*|\s*\((?:صح|صحيح|correct)\)\s*/i;
+  const key=/^(?:الإجابة|الاجابة|الجواب|answer|ans)(?:\s+الصحيحة)?\s*[:：\-]\s*(.+)$/i;
+  for(let line of raw.split('\n')){
+    line=line.trim();
+    if(!line){gap=true;continue}
+    const k=line.match(key);
+    if(k&&q){
+      const v=k[1].trim(),first=v.replace(/[\).\-\s]+.*$/,'');
+      let i=q.options.findIndex((o,n)=>o===v||(q.labels[n]&&q.labels[n].toLowerCase()===first.toLowerCase()));
+      if(i<0&&/^\d+$/.test(first))i=first-1;
+      if(q.options[i]!==undefined)q.answer=i;
+      q.closed=true;continue;
+    }
+    const num=/^(?:س\s*)?\d+\s*[\).\-:]\s*/,l=line.replace(/^\*\s*/,'').match(label);
+    const fresh=!q||q.closed||(q.options.length>1&&!l&&(gap||num.test(line)));
+    gap=false;
+    if(fresh){q={text:line.replace(num,''),options:[],labels:[],answer:null};out.push(q);continue}
+    const right=mark.test(line);
+    let o=line.replace(mark,'').trim();
+    const m=o.match(label);
+    if(m)o=o.slice(m[0].length);
+    if(right)q.answer=q.options.length;
+    q.options.push(o);q.labels.push(m?m[1]:'');
+  }
+  return out;
+}
+
+function home(){
+  const mins=el('input',{type:'number',id:'mins',min:1,value:load('exam_minutes',60)});
+  const mode=(v,label,c)=>el('label',{},el('input',{type:'radio',name:'mode',value:v,checked:c}),' '+label);
+  const last=load('exam_mode','twoWay');
+  const start=()=>{
+    const m=Math.max(1,parseInt(mins.value)||60);
+    const one=document.querySelector('[name=mode]:checked').value;
+    save('exam_minutes',m);save('exam_mode',one);
+    exam={qs:questions,one:one==='oneWay',end:Date.now()+m*60000,i:0,ans:{},finished:false};
+    save('exam_state',exam);show();tick();
+  };
+  const text=el('textarea',{placeholder:"ما عاصمة الأردن؟\nإربد\n*عمّان\nالزرقاء\n\nالسؤال التالي..."});
+  const msg=el('p');
+  const add=()=>{
+    const all=parse(text.value),good=all.filter(q=>q.options.length>1);
+    const bad=all.filter(q=>q.options.length<2);
+    if(bad.length){msg.className='bad';msg.textContent='لم تتم الإضافة. هذه الأسطر لا يوجد تحتها خياران: '+bad.map(q=>q.text).join('، ');return}
+    if(!good.length)return;
+    questions=questions.filter(q=>q.text!==sample[0].text).concat(good.map(q=>({text:q.text,options:q.options,answer:q.answer})));
+    save('exam_questions',questions);show();
+  };
+  const list=questions.map((q,i)=>{
+    const pick=el('select',{onchange:()=>{q.answer=pick.value===''?null:+pick.value;save('exam_questions',questions)}},
+      el('option',{value:'',textContent:'حدد الإجابة الصحيحة'}),
+      ...q.options.map((o,k)=>el('option',{value:k,textContent:o})));
+    pick.value=q.answer??'';pick.style.maxWidth='100%';
+    return el('div',{},el('p',{textContent:(i+1)+'. '+q.text}),el('div',{className:'row'},pick,
+      sure('حذف','تأكيد الحذف؟',()=>{questions.splice(i,1);save('exam_questions',questions);show()})));
+  });
+  $('app').replaceChildren(
+    el('section',{},el('h2',{textContent:'امتحان جديد ('+questions.length+' سؤال)'}),
+      el('p',{},mode('twoWay','اتجاهين',last!=='oneWay'),'  ',mode('oneWay','اتجاه واحد',last==='oneWay')),
+      el('p',{},'المدة بالدقائق: ',mins),
+      btn('ابدأ الامتحان',start,'',!questions.length)),
+    el('section',{},el('h2',{textContent:'إضافة أسئلة'}),
+      el('p',{textContent:'الصق أسئلتك: السؤال في سطر وكل خيار في سطر. حدد الصحيح بعلامة * أو ✓ أو بسطر «الإجابة: ب»، أو اختره لاحقا من بنك الأسئلة. رقّم الأسئلة أو اترك سطرا فارغا بينها.'}),
+      text,msg,btn('إضافة',add)),
+    el('section',{},el('h2',{textContent:'بنك الأسئلة'}),...list,
+      sure('مسح كل الأسئلة','تأكيد مسح الكل؟',()=>{questions=[];save('exam_questions',questions);show()}))
+  );
+}
+
+function go(i){exam.i=i;save('exam_state',exam);show();tick()}
+function finish(){exam.finished=true;save('exam_state',exam);show()}
+function question(){
+  const {qs,i,ans,one}=exam,q=qs[i];
+  const opts=q.options.map((o,k)=>btn(o,()=>{ans[i]=k;go(i)},'opt'+(ans[i]===k?' on':'')));
+  const nav=qs.map((_,k)=>btn(k+1,()=>go(k),(ans[k]!==undefined?'done':'')+(k===i?' now':''),one&&k!==i));
+  const left=()=>qs.length-Object.keys(ans).length;
+  $('app').replaceChildren(
+    el('section',{},el('h2',{textContent:(i+1)+'. '+q.text}),...opts,
+      el('div',{className:'row'},btn('السابق',()=>go(i-1),'alt',one||i===0),
+        sure('تسليم الامتحان',()=>left()?'بقي '+left()+' بلا إجابة، اضغط للتسليم':'اضغط للتأكيد',finish),
+        btn('التالي',()=>go(i+1),'',i===qs.length-1))),
+    el('section',{},el('div',{className:'grid'},...nav))
+  );
+}
+
+function result(){
+  const {qs,ans}=exam;
+  const graded=qs.filter(q=>q.answer!=null).length;
+  const score=qs.filter((q,i)=>q.answer!=null&&ans[i]===q.answer).length;
+  const review=qs.map((q,i)=>{
+    const known=q.answer!=null,right=known&&ans[i]===q.answer;
+    return el('section',{},el('h2',{textContent:(i+1)+'. '+q.text}),
+      el('div',{className:!known?'':right?'ok':'bad',textContent:(!known?'':right?'✓ ':'✗ ')+'إجابتك: '+(q.options[ans[i]]??'لم تجب')}),
+      right?'':el('div',{className:known?'ok':'',textContent:known?'الصحيح: '+q.options[q.answer]:'لم تحدد إجابة صحيحة، فلم يحسب'}));
+  });
+  $('app').replaceChildren(
+    el('section',{},el('h2',{textContent:graded?'علامتك '+score+' من '+graded+' ('+Math.round(score/graded*100)+'%)':'تم التسليم، ولا توجد إجابات محددة للتصحيح'}),
+      btn('امتحان جديد',()=>{exam=null;save('exam_state',null);show()})),
+    ...review);
+}
+
+function tick(){
+  if(!exam||exam.finished)return;
+  const s=Math.max(0,Math.ceil((exam.end-Date.now())/1000));
+  $('timer').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+  $('timer').className=s<60?'low':'';
+  if(!s)finish();
+}
+show();tick();setInterval(tick,500);
+</script>
+</body>
+</html>
